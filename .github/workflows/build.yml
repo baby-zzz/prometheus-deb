@@ -89,7 +89,13 @@ jobs:
 
   test:
     needs: [check, build]
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
     steps:
@@ -105,7 +111,9 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
         run: docker run --rm -v "$PWD/debs:/debs:ro" -v "$PWD/scripts:/repo:ro" ubuntu:26.04 bash /repo/test-install.sh "$VERSION"
       - name: Check the service and the upgrade rules under systemd (on the runner)
-        run: sudo CI=true scripts/test-systemd.sh debs/prometheus_*_arm64.deb
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: sudo CI=true scripts/test-systemd.sh debs/prometheus_*_"$ARCH".deb
 
   release:
     needs: [check, build, test]
@@ -127,7 +135,7 @@ jobs:
           cd dist
           sha256sum ./*.deb | sed 's# \./# #' > SHA256SUMS
           cat SHA256SUMS
-          notes="Prometheus $VERSION repackaged from the official prometheus/prometheus release tarball (arm64), binaries unchanged. Before packaging, the tarball was checked against the release's sha256sums.txt (attached) and GitHub's signed release attestation. Checksum of the package: SHA256SUMS."
+          notes="Prometheus $VERSION repackaged from the official prometheus/prometheus release tarballs (amd64, arm64), binaries unchanged. Before packaging, each tarball was checked against the release's sha256sums.txt (attached) and GitHub's signed release attestation. Checksums of the packages: SHA256SUMS."
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "prometheus $TAG" --notes "$notes" ./*.deb sha256sums.txt SHA256SUMS
       # Publish right away instead of waiting for baby-zzz/apt's 6-hourly pull. The token (fine-grained, Contents
       # read/write on baby-zzz/apt only) is the only secret in this repository and only this step reads it. Without it
