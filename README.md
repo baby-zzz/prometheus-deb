@@ -14,7 +14,7 @@ Prometheus publishes **no PGP signature**. `scripts/fetch-verify.sh` checks each
 
 - `/usr/bin/prometheus`, `/usr/bin/promtool`, `/usr/lib/systemd/system/prometheus.service` (user `prometheus`, sandboxed, `127.0.0.1:9090`, data in `/var/lib/prometheus`; more flags in `ARGS` of `/etc/default/prometheus`).
 - The host writes `/etc/prometheus/prometheus.yml`; the package never creates or changes it (example in `/usr/share/prometheus/examples`).
-- A first install starts nothing. An upgrade restarts a **running** Prometheus if the new `promtool` accepts the configuration; otherwise the old process keeps running and apt prints a warning. A stopped service stays stopped.
+- A first install starts nothing. An upgrade restarts a **running** Prometheus if the new `promtool` accepts the configuration; otherwise the old process keeps running and apt prints a warning. A stopped service stays stopped. `/etc/needrestart/conf.d/prometheus.conf` keeps `needrestart` from restarting it regardless.
 - Remove and purge keep the configuration, the data and the user.
 - Same package name as Ubuntu's `prometheus`, so it replaces it: pin it (APT repository README).
 

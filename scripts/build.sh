@@ -9,7 +9,7 @@ mkdir -p "$work/out"; work=$(cd "$work" && pwd)
 ver="$v-1babyzzz$rev"
 for arch in $ARCHES; do
   d="$work/pkgroot-$arch"; x="$work/x-$arch"; rm -rf "$d" "$x"
-  mkdir -p "$x" "$d/DEBIAN" "$d/usr/bin" "$d/usr/lib/systemd/system" "$d/usr/share/doc/prometheus" "$d/usr/share/prometheus/examples"
+  mkdir -p "$x" "$d/DEBIAN" "$d/usr/bin" "$d/usr/lib/systemd/system" "$d/usr/share/doc/prometheus" "$d/usr/share/prometheus/examples" "$d/etc/needrestart/conf.d"
   tar -xzf "$work/src/prometheus-$v.linux-$arch.tar.gz" -C "$x" --strip-components=1 --no-same-owner
   for f in prometheus promtool prometheus.yml LICENSE NOTICE; do [ -f "$x/$f" ] || { echo "unexpected tarball layout: no $f" >&2; exit 1; }; done
   install -m 0755 "$x/prometheus" "$x/promtool" "$d/usr/bin/"
@@ -28,6 +28,8 @@ Source: https://github.com/prometheus/prometheus
 C
   install -m 0644 "$root/packaging/README.Debian" "$d/usr/share/doc/prometheus/README.Debian"
   install -m 0644 "$root/packaging/prometheus.service" "$d/usr/lib/systemd/system/prometheus.service"
+  install -m 0644 "$root/packaging/needrestart.conf" "$d/etc/needrestart/conf.d/prometheus.conf"
+  echo /etc/needrestart/conf.d/prometheus.conf > "$d/DEBIAN/conffiles"
   for s in postinst prerm postrm; do install -m 0755 "$root/packaging/$s" "$d/DEBIAN/$s"; done
   size=$(du -sk "$d/usr" | cut -f1)
   cat > "$d/DEBIAN/control" <<C

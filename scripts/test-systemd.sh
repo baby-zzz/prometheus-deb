@@ -4,6 +4,9 @@
 set -euo pipefail
 [ "${CI:-}" = true ] || { echo "CI only" >&2; exit 1; }
 deb=$(readlink -f "$1")
+# the strictest case: needrestart installed and restarting services by itself (as on GitHub's runners)
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+command -v needrestart >/dev/null || apt-get install -y -qq needrestart
 pid() { systemctl show -p MainPID --value prometheus.service; }
 ready() { for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:9090/-/ready >/dev/null 2>&1 && return 0; sleep 1; done; journalctl -u prometheus --no-pager | tail -30; return 1; }
 apt-get install -y -qq "$deb"
