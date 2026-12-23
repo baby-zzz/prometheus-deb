@@ -1,0 +1,20 @@
+prometheus (Baby Zzz's APT repository)
+======================================
+
+The official Prometheus binaries (prometheus, promtool) in /usr/bin, repackaged unchanged.
+
+First install: nothing is started. Write /etc/prometheus/prometheus.yml (example: /usr/share/prometheus/examples/prometheus.yml), then
+  promtool check config /etc/prometheus/prometheus.yml
+  systemctl enable --now prometheus
+It listens on 127.0.0.1:9090 and keeps its data in /var/lib/prometheus.
+
+More flags: ARGS="--storage.tsdb.retention.time=90d" in /etc/default/prometheus. To change a flag the unit already sets,
+override ExecStart in a drop-in (systemctl edit prometheus).
+
+Upgrades: a running Prometheus is restarted if promtool of the new version accepts /etc/prometheus/prometheus.yml. If
+not, the old process keeps running and apt prints a warning. Rules and configuration are never changed.
+
+Moving from a hand-installed binary: a unit in /etc/systemd/system wins over the package's. Point its ExecStart at
+/usr/bin/prometheus or delete it, and delete the old binaries in /usr/local/bin, which come first in PATH.
+
+Removing the package, also with purge, keeps /etc/prometheus, /var/lib/prometheus and the user prometheus.

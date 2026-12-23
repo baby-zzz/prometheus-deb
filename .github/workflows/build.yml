@@ -1,0 +1,142 @@
+name: build
+
+on:
+  schedule:
+    - cron: '53 * * * *'   # hourly (GitHub runs it less often); packages only when PROMETHEUS_SERIES has a release we have not packaged
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Prometheus version to package (empty = newest release of PROMETHEUS_SERIES in config.env; must be in that series)'
+        required: false
+        default: ''
+      revision:
+        description: 'Packaging revision N in <upstream>-1babyzzzN (raise it to rebuild a version already released)'
+        required: false
+        default: '1'
+
+permissions: {}
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      revision: ${{ steps.v.outputs.revision }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_REVISION: ${{ inputs.revision }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          . ./config.env
+          version="${IN_VERSION:-$(scripts/latest.sh)}"
+          revision="${IN_REVISION:-1}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version '$version'" >&2; exit 1; }
+          [[ "$version" == "$PROMETHEUS_SERIES".* ]] || { echo "version $version is outside PROMETHEUS_SERIES $PROMETHEUS_SERIES (change config.env on purpose)" >&2; exit 1; }
+          [[ "$revision" =~ ^[0-9]+$ ]] || { echo "bad revision '$revision'" >&2; exit 1; }
+          tag="v${version}-1babyzzz${revision}"
+          if gh api "repos/$REPO/releases/tags/$tag" >/dev/null 2>&1; then
+            build=false; echo "Release $tag exists: nothing to do."
+          else
+            build=true; echo "Will package $tag."
+          fi
+          { echo "version=$version"; echo "revision=$revision"; echo "tag=$tag"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the release attestation and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: scripts/fetch-verify.sh "$VERSION" "$RUNNER_TEMP/work/src"
+      - name: Build the package
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          REVISION: ${{ needs.check.outputs.revision }}
+        run: scripts/build.sh "$VERSION" "$REVISION" "$RUNNER_TEMP/work"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debs
+          path: ${{ runner.temp }}/work/out/*.deb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upstream-checksums
+          path: ${{ runner.temp }}/work/src/sha256sums.txt
+          if-no-files-found: error
+
+  test:
+    needs: [check, build]
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debs
+          path: debs
+      - name: Install in a clean Ubuntu container and check
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: docker run --rm -v "$PWD/debs:/debs:ro" -v "$PWD/scripts:/repo:ro" ubuntu:26.04 bash /repo/test-install.sh "$VERSION"
+      - name: Check the service and the upgrade rules under systemd (on the runner)
+        run: sudo CI=true scripts/test-systemd.sh debs/prometheus_*_arm64.deb
+
+  release:
+    needs: [check, build, test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./*.deb | sed 's# \./# #' > SHA256SUMS
+          cat SHA256SUMS
+          notes="Prometheus $VERSION repackaged from the official prometheus/prometheus release tarball (arm64), binaries unchanged. Before packaging, the tarball was checked against the release's sha256sums.txt (attached) and GitHub's signed release attestation. Checksum of the package: SHA256SUMS."
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "prometheus $TAG" --notes "$notes" ./*.deb sha256sums.txt SHA256SUMS
+      # Publish right away instead of waiting for baby-zzz/apt's 6-hourly pull. The token (fine-grained, Contents
+      # read/write on baby-zzz/apt only) is the only secret in this repository and only this step reads it. Without it
+      # the release is still published, by that pull.
+      - name: Tell baby-zzz/apt to publish
+        env:
+          GH_TOKEN: ${{ secrets.APT_DISPATCH_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::APT_DISPATCH_TOKEN is not set: baby-zzz/apt picks this release up at its next 6-hourly run"; exit 0; fi
+          gh api repos/baby-zzz/apt/dispatches -f event_type=package-released -f "client_payload[source]=$GITHUB_REPOSITORY" -f "client_payload[tag]=$TAG"

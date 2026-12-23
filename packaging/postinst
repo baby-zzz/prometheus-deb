@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+case "$1" in
+configure)
+  if ! getent passwd prometheus >/dev/null; then
+    if getent group prometheus >/dev/null; then g="--ingroup prometheus"; else g="--group"; fi
+    # shellcheck disable=SC2086
+    adduser --system $g --home /var/lib/prometheus --no-create-home --shell /usr/sbin/nologin --gecos "Prometheus" prometheus
+  fi
+  # An existing data or configuration directory keeps its owner and mode.
+  [ -d /var/lib/prometheus ] || install -d -o prometheus -g prometheus -m 0755 /var/lib/prometheus
+  [ -d /etc/prometheus ] || install -d -m 0755 /etc/prometheus
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    if [ -n "${2:-}" ] && systemctl is-active --quiet prometheus.service; then
+      # Upgrade of a running Prometheus: the new binary must accept the configuration first. If it does not, the old
+      # process keeps running, which is better than no monitoring at all.
+      if /usr/bin/promtool check config /etc/prometheus/prometheus.yml >/dev/null; then
+        systemctl restart prometheus.service || echo "prometheus: restart failed, see 'journalctl -u prometheus'" >&2
+      else
+        echo "prometheus: NOT restarted, this version rejects /etc/prometheus/prometheus.yml (promtool check config). The old version is still running." >&2
+      fi
+    fi
+  fi
+  if [ -z "${2:-}" ]; then
+    echo "prometheus: installed, not started. Write /etc/prometheus/prometheus.yml, then: systemctl enable --now prometheus" >&2
+  fi
+  ;;
+esac
+exit 0
