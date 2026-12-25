@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # build.sh <version> <revision> <workdir>: packages the tarballs that fetch-verify.sh put into <workdir>/src as
-# prometheus_<version>-1babyzzz<revision>_<arch>.deb in <workdir>/out. No compilation.
+# prometheus_<version>-<revision>_<arch>.deb in <workdir>/out. No compilation.
 set -euo pipefail
 v="$1"; rev="$2"; work="$3"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/config.env"
 mkdir -p "$work/out"; work=$(cd "$work" && pwd)
-ver="$v-1babyzzz$rev"
+ver="$v-$rev"
 for arch in $ARCHES; do
   d="$work/pkgroot-$arch"; x="$work/x-$arch"; rm -rf "$d" "$x"
   mkdir -p "$x" "$d/DEBIAN" "$d/usr/bin" "$d/usr/lib/systemd/system" "$d/usr/share/doc/prometheus" "$d/usr/share/prometheus/examples" "$d/etc/needrestart/conf.d"
